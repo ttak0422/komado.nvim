@@ -1,5 +1,6 @@
 local M = {}
 local state_m = require("komado.state")
+local api = vim.api
 
 local function is_editor(winid, tabid, sidebar_buf, incoming_buf)
   if not winid or not vim.api.nvim_win_is_valid(winid) or vim.api.nvim_win_get_tabpage(winid) ~= tabid then
@@ -132,6 +133,77 @@ function M.refit(state)
   end
   local target = M.resolve_width((state.spec.window or {}).size)
   pcall(vim.api.nvim_win_set_width, state.winid, target)
+end
+
+-- Only a full-width row containing the sidebar has the same space for
+-- its editors after the move. Other rows (including quickfix) must shrink.
+local function adjacent_widths(layout, winid)
+  local widths = {}
+  local function collect(node)
+    if node[1] == "leaf" then
+      if node[2] ~= winid then
+        widths[#widths + 1] = { win = node[2], width = api.nvim_win_get_width(node[2]) }
+      end
+    else
+      for _, child in ipairs(node[2]) do
+        collect(child)
+      end
+    end
+  end
+  local rows = layout[1] == "row" and { layout } or layout[2]
+  for _, row in ipairs(rows) do
+    if row[1] == "row" and vim.fn.index(row[2], { "leaf", winid }) >= 0 then
+      collect(row)
+      break
+    end
+  end
+  return widths
+end
+
+local function restore_widths(widths)
+  -- Free space before growing columns. Nested splits may share a boundary,
+  -- so changing a later column can require a second pass.
+  for _ = 1, 2 do
+    for _, shrink in ipairs({ true, false }) do
+      for _, item in ipairs(widths) do
+        local current = api.nvim_win_get_width(item.win)
+        if current ~= item.width and (current > item.width) == shrink then
+          pcall(api.nvim_win_set_width, item.win, item.width)
+        end
+      end
+    end
+  end
+end
+
+---Keep the owned split at the configured edge without entering or reopening it.
+function M.ensure_position(state)
+  local winid = state.winid
+  if
+    not M.is_open(state)
+    or api.nvim_win_get_tabpage(winid) ~= api.nvim_get_current_tabpage()
+    or api.nvim_win_get_buf(winid) ~= state.bufnr
+  then
+    return false
+  end
+  local config = api.nvim_win_get_config(winid)
+  if config.relative ~= "" or config.external then
+    return false
+  end
+  local side = state.spec.window.position
+  local layout = vim.fn.winlayout()
+  local kind, children = unpack(layout)
+  if kind == "leaf" or (kind == "row" and children[side == "left" and 1 or #children][2] == winid) then
+    return false
+  end
+
+  local width = api.nvim_win_get_width(winid)
+  local widths = adjacent_widths(layout, winid)
+  -- A very narrow screen may not accommodate another top-level column.
+  if not pcall(api.nvim_win_set_config, winid, { split = side, win = -1, width = width }) then
+    return false
+  end
+  restore_widths(widths)
+  return true
 end
 
 ---Close the window owned by the state, if any.

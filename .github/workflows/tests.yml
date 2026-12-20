@@ -30,6 +30,7 @@ jobs:
           ref: 74b06c6c75e4eeb3108ec01852001636d85a932b
           path: .test-deps/plenary
       - run: nvim --headless -u NONE -i NONE -l tests/window_width.lua
+      - run: nvim --headless -u NONE -i NONE -l tests/sticky.lua
       - run: nvim --headless -u NONE -i NONE -l tests/file_opening.lua
         env:
           TELESCOPE_RTP: ${{ github.workspace }}/.test-deps/telescope

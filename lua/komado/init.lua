@@ -105,7 +105,7 @@ local function reattach_window_for_tab_enter()
   attach_window_in_current_tab(st, { silent = true })
 end
 
-local function ensure_lifecycle_autocmds()
+local function ensure_lifecycle_autocmds(sticky)
   vim.api.nvim_create_augroup(LIFECYCLE_AUGROUP, { clear = true })
 
   vim.api.nvim_create_autocmd({ "BufEnter", "BufWinEnter" }, {
@@ -151,6 +151,39 @@ local function ensure_lifecycle_autocmds()
     end,
   })
 
+  if sticky then
+    local pending
+    local function schedule_position()
+      local st = state_m.get()
+      local winid = st and st.winid
+      if not winid or pending == winid then
+        return
+      end
+      -- Let the opener finish placing its windows before checking the layout.
+      pending = winid
+      vim.schedule(function()
+        if pending ~= winid then
+          return
+        end
+        pending = nil
+        if st == state_m.get() and st.winid == winid and window_m.ensure_position(st) then
+          schedule_redraw()
+        end
+      end)
+    end
+
+    vim.api.nvim_create_autocmd({ "WinNew", "WinResized", "WinEnter" }, {
+      group = LIFECYCLE_AUGROUP,
+      callback = schedule_position,
+    })
+    -- Lists opened inside a non-nested QuickFixCmdPost can skip WinNew and WinEnter.
+    vim.api.nvim_create_autocmd("FileType", {
+      group = LIFECYCLE_AUGROUP,
+      pattern = "qf",
+      callback = schedule_position,
+    })
+  end
+
   vim.api.nvim_create_autocmd("WinResized", {
     group = LIFECYCLE_AUGROUP,
     callback = schedule_redraw,
@@ -193,7 +226,7 @@ function M.setup(opts)
   sidebar = Sidebar.new(spec)
   sidebar._on_update = schedule_redraw
 
-  ensure_lifecycle_autocmds()
+  ensure_lifecycle_autocmds(spec.window.sticky)
 end
 
 ---Open the singleton sidebar in the current tab and mark it as "logically open" so subsequent TabEnter events re-attach it automatically.
