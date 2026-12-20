@@ -2,6 +2,7 @@ local M = {}
 
 local default_window = {
   position = "left",
+  sticky = false,
   size = 40,
   padding = 0,
 }
@@ -99,6 +100,9 @@ function M.normalize(opts)
 
   if spec.window.position ~= "left" and spec.window.position ~= "right" then
     error(("komado: window.position must be 'left' or 'right' (got %q)"):format(tostring(spec.window.position)))
+  end
+  if type(spec.window.sticky) ~= "boolean" then
+    error(("komado: window.sticky must be a boolean (got %s)"):format(type(spec.window.sticky)))
   end
   spec.window.size = normalize_size(spec.window.size)
   spec.window.padding = normalize_padding(spec.window.padding)

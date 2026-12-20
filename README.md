@@ -70,6 +70,11 @@ file rather than the sidebar.
   configured event invalidates it.
 - Set `window.position = "right"` to change sides. `window.size` accepts a column
   count or a table such as `{ ratio = 0.3, min = 30, max = 60 }`.
+- Set `window.sticky = true` to keep the sidebar full height at the configured
+  edge when opening splits. For example, `:copen` then spans the editing area
+  beside the sidebar. Komado moves the existing window after the split opens,
+  keeping its current width and focus in place. The default is `false`.
+  This relies on Neovim window events and available space.
 - Add `mappings` to a `Line` for row actions. Mouse actions require an explicit
   `<LeftMouse>` mapping and Neovim mouse support to be enabled.
 - Files opened in the sidebar (for example with `:edit`, Telescope, or LSP) move
@@ -90,6 +95,7 @@ Run the sidebar window regression tests with the local Neovim installation:
 
 ```sh
 nvim --headless -u NONE -i NONE -l tests/window_width.lua
+nvim --headless -u NONE -i NONE -l tests/sticky.lua
 nvim --headless -u NONE -i NONE -l tests/file_opening.lua
 ```
 
