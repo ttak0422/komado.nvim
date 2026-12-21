@@ -3,7 +3,6 @@ local events = require("komado.events")
 
 local tbl_insert = table.insert
 local tbl_extend = vim.tbl_extend
-local tbl_deep_extend = vim.tbl_deep_extend
 
 local default_restrict = {
   init = true,
@@ -68,6 +67,23 @@ local function copy_user_value(v)
     return tbl_extend("keep", v, {})
   end
   return v
+end
+
+-- A component spec may be reused on different edges. Give each instance
+-- its own plain data tables, retaining handles such as timers by reference.
+local function copy_static(value, seen)
+  if type(value) ~= "table" or getmetatable(value) then
+    return value
+  end
+  if seen[value] then
+    return seen[value]
+  end
+  local copy = {}
+  seen[value] = copy
+  for key, item in pairs(value) do
+    copy[key] = copy_static(item, seen)
+  end
+  return copy
 end
 
 ---Merge a parent's resolved hl into the current component's hl.
@@ -167,7 +183,7 @@ function Component:new(child, index)
   new._kind = child._kind
 
   if child.static then
-    for k, v in pairs(tbl_deep_extend("keep", child.static, {})) do
+    for k, v in pairs(copy_static(child.static, {})) do
       new[k] = v
     end
   end
@@ -242,8 +258,7 @@ function Component:local_(attr)
 end
 
 ---Per-(sidebar instance) attribute storage.
----The key is the sidebar-instance id (state.id, typically the tabid).
----Used to keep update caches isolated between tabs.
+---Each configured edge owns its cache across tab switches.
 ---Falls back to "_global" when no sidebar is attached.
 function Component:_sidebar_key()
   local sb = self._sidebar

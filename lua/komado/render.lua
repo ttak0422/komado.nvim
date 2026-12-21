@@ -320,6 +320,15 @@ function M.flush(bufnr, lines, extmarks)
   end
 
   local prev = snapshots[bufnr]
+  if not prev then
+    vim.api.nvim_create_autocmd("BufWipeout", {
+      buffer = bufnr,
+      once = true,
+      callback = function()
+        snapshots[bufnr] = nil
+      end,
+    })
+  end
   if not prev or vim.api.nvim_buf_line_count(bufnr) ~= #prev.lines then
     local prev_modifiable = vim.bo[bufnr].modifiable
     vim.bo[bufnr].modifiable = true
