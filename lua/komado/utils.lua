@@ -3,6 +3,15 @@ local dsl = require("komado.dsl")
 
 local M = {}
 
+---Display a short label upright, one character per line. Each line shares
+---the component's highlight and mappings. Use single-cell text at width 1.
+---@param text string
+---@param opts? table
+---@return table component
+function M.vertical(text, opts)
+  return vim.tbl_extend("force", opts or {}, { provider = vim.fn.split(text, [[\zs]]) })
+end
+
 ---Sidebar content helper.
 ---Returns the current render width (in cells) after global padding is removed, or 0 if no window is attached.
 ---@param self table component instance

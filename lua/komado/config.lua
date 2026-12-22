@@ -2,7 +2,7 @@ local M = {}
 
 -- Opening the horizontal splits first leaves both sidebars at full height.
 local positions = { "top", "bottom", "left", "right" }
-local fields = { "window", "mappings", "commands", "root" }
+local fields = { "window", "mappings", "commands", "root", "collapsed", "initial" }
 
 local function check_number(name, v, min)
   if v == nil then
@@ -38,13 +38,48 @@ local function normalize_size(size, horizontal, responsive)
   return { [unit] = size[unit], ratio = size.ratio, min = size.min, max = size.max }
 end
 
+local function collapsed_view(opts, spec, horizontal)
+  for key, value in pairs(opts) do
+    if key ~= "window" and key ~= "root" and key ~= "mappings" then
+      error(("komado: unsupported collapsed option %q"):format(tostring(key)))
+    end
+    if type(value) ~= "table" then
+      error(("komado: collapsed.%s must be a table"):format(key))
+    end
+  end
+  local window = opts.window or {}
+  for key in pairs(window) do
+    if key ~= "size" then
+      error("komado: collapsed.window only accepts size")
+    end
+  end
+  return {
+    id = spec.id,
+    commands = spec.commands,
+    mappings = opts.mappings or {},
+    root = opts.root or {},
+    window = {
+      position = spec.window.position,
+      sticky = spec.window.sticky,
+      size = normalize_size(window.size == nil and 1 or window.size, horizontal),
+      padding = 0,
+    },
+  }
+end
+
 ---Normalize one panel without changing the caller's spec.
 function M.normalize(opts, position)
   opts = opts or {}
   for _, key in ipairs(fields) do
-    if opts[key] ~= nil and type(opts[key]) ~= "table" then
+    if key ~= "initial" and opts[key] ~= nil and type(opts[key]) ~= "table" then
       error(("komado: %s must be a table"):format(key))
     end
+  end
+  if opts.initial ~= nil and opts.initial ~= "expanded" and opts.initial ~= "collapsed" then
+    error("komado: initial must be 'expanded' or 'collapsed'")
+  end
+  if opts.initial == "collapsed" and not opts.collapsed then
+    error("komado: initial = 'collapsed' requires a collapsed view")
   end
   local window =
     vim.tbl_extend("keep", opts.window or {}, { position = position or "left", sticky = false, padding = 0 })
@@ -59,16 +94,22 @@ function M.normalize(opts, position)
   if type(window.sticky) ~= "boolean" then
     error(("komado: window.sticky must be a boolean (got %s)"):format(type(window.sticky)))
   end
-  window.size = normalize_size(window.size, window.position == "top" or window.position == "bottom", position ~= nil)
+  local horizontal = window.position == "top" or window.position == "bottom"
+  window.size = normalize_size(window.size, horizontal, position ~= nil)
   check_number("padding", window.padding, 0)
   window.padding = math.floor(window.padding)
-  return {
+  local spec = {
     id = position or "global",
+    initial = opts.initial or "expanded",
     window = window,
     mappings = opts.mappings or {},
     commands = opts.commands or {},
     root = opts.root or {},
   }
+  if opts.collapsed then
+    spec.collapsed = collapsed_view(opts.collapsed, spec, horizontal)
+  end
+  return spec
 end
 
 ---Validate every panel before replacing a working configuration.

@@ -1,13 +1,15 @@
 local Component = require("komado.component")
+local events = require("komado.events")
 local highlights = require("komado.highlights")
 local render = require("komado.render")
 
 ---@class komado.Sidebar
 ---@field spec table
 ---@field open boolean  remains true while moving between tabs
----@field cursors table<integer, integer[]>  last cursor in each tab
+---@field cursors table<integer, table<boolean, integer[]>>  cursor per tab and view
 ---@field _augroup integer?  component update listeners for this panel
 ---@field root komado.Component
+---@field collapsed_root? komado.Component
 ---@field _state_id string?  current rendering state id, used by Component:_sidebar_key
 ---@field _state table?      current state being rendered (winid/bufnr/...)
 ---@field _updatable table[]
@@ -15,8 +17,15 @@ local render = require("komado.render")
 local Sidebar = {}
 Sidebar.__index = Sidebar
 
----Build a Sidebar from a normalized spec.
----spec.root is the top-level component tree (any plain table — Line is merely an _kind-tagged table).
+local function build_root(panel, spec)
+  local root = Component:new(spec.root, 1)
+  root:broadcast(function(component)
+    component._sidebar = panel
+  end)
+  return root
+end
+
+---Build both component trees before setup replaces the previous layout.
 ---@param spec table
 ---@return komado.Sidebar
 function Sidebar.new(spec)
@@ -27,13 +36,26 @@ function Sidebar.new(spec)
   self._updatable = {}
   self._on_update = nil
 
-  local root_spec = spec.root or {}
-  self.root = Component:new(root_spec, 1)
-  -- Attach this Sidebar reference to every component so events.lua can route update autocmds back here, and so Component:_sidebar_key can use _state_id.
-  self.root:broadcast(function(c)
-    c._sidebar = self
-  end)
+  self.root = build_root(self, spec)
+  if spec.collapsed then
+    self.collapsed_root = build_root(self, spec.collapsed)
+  end
   return self
+end
+
+function Sidebar:active_root()
+  return self._state.collapsed and self.collapsed_root or self.root
+end
+
+function Sidebar:set_collapsed(collapsed)
+  local st = self._state
+  if st.collapsed ~= collapsed then
+    -- The outgoing tree stops listening. It must re-evaluate when restored,
+    -- since its update events may have fired while it was inactive.
+    events.clear(self)
+    st.spec = collapsed and self.spec.collapsed or self.spec
+    st.collapsed = collapsed
+  end
 end
 
 ---Evaluate the component tree against the given state and produce render output.
@@ -55,11 +77,12 @@ function Sidebar:eval(state)
   local content_width = width and math.max(0, width - padding * 2) or nil
   state._content_width = content_width
   -- Force a fresh root tree on every render so stale segments do not leak in when condition flips, while keeping _sidebar_cache (per state.id) intact.
-  rawset(self.root, "_tree", nil)
-  self.root:_eval()
-  self.root:freeze_cache()
+  local root = self:active_root()
+  rawset(root, "_tree", nil)
+  root:_eval()
+  root:freeze_cache()
   highlights.begin_render(state.id)
-  return render.collect(self.root, { height = height, width = content_width, padding_left = padding })
+  return render.collect(root, { height = height, width = content_width, padding_left = padding })
 end
 
 return Sidebar

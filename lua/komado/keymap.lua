@@ -200,13 +200,22 @@ local function build_visual_handler(state, rhs)
   end
 end
 
-local function set_buffer_keymap(state, mode, lhs, rhs, suffix)
-  vim.keymap.set(mode, lhs, rhs, {
-    buffer = state.bufnr,
-    nowait = true,
-    silent = true,
-    desc = "komado " .. lhs .. (suffix or ""),
-  })
+-- A view change or a disappearing row can retire a mapping. Check the
+-- callback before deleting it in case another plugin has replaced the key.
+local function remove_stale(bufnr, mode, previous, current)
+  local stale = {}
+  for lhs, handler in pairs(previous) do
+    if not current[lhs] then
+      stale[handler] = true
+    end
+  end
+  if next(stale) then
+    for _, map in ipairs(vim.api.nvim_buf_get_keymap(bufnr, mode)) do
+      if stale[map.callback] then
+        vim.keymap.del(mode, map.lhs, { buffer = bufnr })
+      end
+    end
+  end
 end
 
 ---Register sidebar-wide mappings and row-local mapping dispatchers on the state's bufnr.
@@ -217,6 +226,17 @@ function M.attach(state)
   local bufnr = state.bufnr
   if not bufnr or not vim.api.nvim_buf_is_valid(bufnr) then
     return
+  end
+
+  local installed = { n = {}, x = {} }
+  local function set(mode, lhs, rhs, suffix)
+    vim.keymap.set(mode, lhs, rhs, {
+      buffer = bufnr,
+      nowait = true,
+      silent = true,
+      desc = "komado " .. lhs .. (suffix or ""),
+    })
+    installed[mode][lhs] = rhs
   end
 
   local line_lhs = {}
@@ -237,11 +257,11 @@ function M.attach(state)
 
   for lhs, _ in pairs(line_lhs) do
     if lhs == "<LeftMouse>" then
-      set_buffer_keymap(state, "n", lhs, function()
+      set("n", lhs, function()
         dispatch_select_at_mouse(state)
       end)
     else
-      set_buffer_keymap(state, "n", lhs, function()
+      set("n", lhs, function()
         dispatch_line_mapping(state, lhs, nil, cursor_col(state))
       end)
     end
@@ -250,13 +270,18 @@ function M.attach(state)
   for lhs, rhs in pairs(mappings) do
     local n_handler = build_normal_handler(state, rhs)
     if n_handler then
-      set_buffer_keymap(state, "n", lhs, n_handler)
+      set("n", lhs, n_handler)
     end
     local v_handler = build_visual_handler(state, rhs)
     if v_handler then
-      set_buffer_keymap(state, "x", lhs, v_handler, " (visual)")
+      set("x", lhs, v_handler, " (visual)")
     end
   end
+
+  for mode, previous in pairs(state._keymaps or {}) do
+    remove_stale(bufnr, mode, previous, installed[mode])
+  end
+  state._keymaps = installed
 end
 
 return M
