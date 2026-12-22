@@ -25,7 +25,7 @@ The original single-sidebar setup still works. Run this after loading the plugin
 
 ```lua
 local komado = require("komado")
-local Line = require("komado.dsl").Line
+local Column = require("komado.dsl").Column
 
 komado.setup({
   window = { position = "left", size = 40, padding = 1 },
@@ -34,15 +34,15 @@ komado.setup({
       komado.close()
     end,
   },
-  root = {
-    Line({ provider = "komado", hl = "Title" }),
-    Line({
+  root = Column {
+    { provider = "komado", hl = "Title" },
+    {
       update = { "BufEnter", "BufFilePost" },
       provider = function()
         local name = vim.fn.expand("%:t")
         return name ~= "" and name or "[No Name]"
       end,
-    }),
+    },
   },
 })
 
@@ -55,10 +55,41 @@ Press `<leader>k` to open and focus the sidebar, move with `j` / `k`, and press 
 to close it. Use normal window commands such as `<C-w>p` to return to editing.
 Komado installs no global mappings by default.
 
-`root` stacks components vertically. `Line` renders its children side by side.
 `provider` supplies a string or a function returning text, and `hl` sets its
 highlight. `update` lists the events that refresh a component. Providers run in
 the current tab's editing window, even while another panel has focus.
+
+## Rows and columns
+
+`Column` stacks its children vertically. `Row` joins them on one line without
+adding spaces. The panel edge only determines where the window goes. Reuse
+the same components in a one-column sidebar and a one-row strip above the editor.
+
+```lua
+local komado = require("komado")
+local dsl = require("komado.dsl")
+local Column, Row = dsl.Column, dsl.Row
+
+local Running = { provider = "●", hl = "DiagnosticInfo" }
+local Waiting = { provider = "◆", hl = "DiagnosticWarn" }
+local Done = { provider = "✓", hl = "DiagnosticOk" }
+
+komado.setup({
+  panels = {
+    right = { window = { size = 1 }, root = Column { Running, Waiting, Done } },
+    top = { window = { size = 1 }, root = Row { Running, Waiting, Done } },
+  },
+})
+komado.open()
+```
+
+Use `Column { Row { ... }, Row { ... } }` to compose several lines. A column
+can also contain other columns. Hidden children and empty lists take no space.
+Use `Row {}` for an intentional blank line. A row accepts inline components
+and other rows. Place multi-line columns outside the row.
+
+Existing `root = { Line { ... }, Line { ... } }` configurations still work.
+`Line` is an alias for `Row`.
 
 ## Multiple panels
 
@@ -68,13 +99,13 @@ map Enter to `open`. The focused panel decides which command to run.
 
 ```lua
 local komado = require("komado")
-local Line = require("komado.dsl").Line
+local Row = require("komado.dsl").Row
 
 komado.setup({
   panels = {
     left = {
       window = { size = 24, sticky = true },
-      root = { Line({ provider = "Open README.md" }) },
+      root = Row { provider = "Open README.md" },
       mappings = { ["<CR>"] = "open" },
       commands = {
         open = function()
@@ -84,7 +115,7 @@ komado.setup({
     },
     bottom = {
       window = { size = 5 },
-      root = { Line({ provider = "First quickfix entry" }) },
+      root = Row { provider = "First quickfix entry" },
       mappings = { ["<CR>"] = "open" },
       commands = {
         open = function()
@@ -160,7 +191,7 @@ the window open and close events.
   other splits. Sticky sidebars take the full height. Sticky top and bottom
   panels span the space between them. This relies on Neovim window events
   and available space. The default is `false`.
-- Add `mappings` to a `Line` for row actions. Mouse actions require an explicit
+- Add `mappings` to a `Row` or an individual component for actions. Mouse actions require an explicit
   `<LeftMouse>` mapping and Neovim mouse support to be enabled.
 - Files opened in a panel (for example with `:edit`, Telescope, or LSP) move
   to the tab's last editing window after the opener finishes. If that window is
@@ -181,6 +212,7 @@ Run the regression tests with your local Neovim installation.
 ```sh
 nvim --headless -u NONE -i NONE -l tests/window_width.lua
 nvim --headless -u NONE -i NONE -l tests/sticky.lua
+nvim --headless -u NONE -i NONE -l tests/composition.lua
 nvim --headless -u NONE -i NONE -l tests/file_opening.lua
 nvim --headless -u NONE -i NONE -l tests/panels.lua
 nvim --headless -u NONE -i NONE -l tests/panel_layout.lua
