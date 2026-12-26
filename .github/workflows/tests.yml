@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        neovim: [v0.11.4, v0.12.5, v0.12.6]
+        neovim: [v0.11.4, v0.12.5, v0.12.6, v0.13.0]
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: rhysd/action-setup-vim@v1
@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           repository: nvim-telescope/telescope.nvim
-          ref: 40aedd8a68c78a656a10a8d62d80c54af59420fb
+          ref: 1e1bab730218eaf97fce743be3f56e51075928ac
           path: .test-deps/telescope
       - uses: actions/checkout@v7.0.1
         with:

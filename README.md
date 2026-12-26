@@ -16,7 +16,7 @@ to [lazy.nvim](https://github.com/folke/lazy.nvim):
 { "ttak0422/komado.nvim" }
 ```
 
-Use Neovim 0.11.4 or newer. CI tests 0.11.4, 0.12.5 and 0.12.6. No other
+Use Neovim 0.11.4 or newer. CI tests 0.11.4, 0.12.5, 0.12.6 and 0.13.0. No other
 plugins are required.
 
 ## One panel
