@@ -104,4 +104,70 @@ assert(#calls == 3 and calls[3] == "new", "the latest row receives its event")
 komado.close()
 settle()
 assert(listeners("KomadoTestHeading") == 0 and listeners("KomadoTestRow") == 0, "dispose removes every listener")
-print("PASS: dynamic component listeners and hidden panel updates")
+-- Redraws can replace row contexts while keeping exactly the same keys.
+local selected, visual, pressed
+items = { "first", "second" }
+komado.setup({
+  mappings = { r = "run" },
+  commands = {
+    run = function(_, ctx)
+      selected = ctx.ctx.item
+    end,
+    run_visual = function(_, contexts)
+      visual = { contexts[1].ctx.item, contexts[2].ctx.item }
+    end,
+  },
+  root = {
+    mapped_list(function()
+      return items
+    end, function(item)
+      return Line({
+        mappings = {
+          ["<CR>"] = "run",
+          r = function()
+            error("row overrode panel mapping")
+          end,
+        },
+        { provider = item, mappings = { K = "run", x = "run" } },
+      })
+    end),
+  },
+})
+local panel = komado.open({ focus = true })
+local function mapping(lhs, mode)
+  return vim.fn.maparg(lhs, mode or "n", false, true).callback
+end
+local function keys(lhs)
+  api.nvim_feedkeys(api.nvim_replace_termcodes(lhs, true, false, true), "mx", false)
+end
+local enter, run, run_visual = mapping("<CR>"), mapping("r"), mapping("r", "x")
+assert(enter and run and run_visual and mapping("x"), "install panel, row, segment and visual mappings")
+items = { "new one", "new two" }
+komado.redraw()
+assert(enter == mapping("<CR>") and run == mapping("r") and run_visual == mapping("r", "x"), "reuse dispatchers")
+for _, lhs in ipairs({ "<CR>", "x", "r" }) do
+  selected = nil
+  keys(lhs)
+  assert(selected == "new one", "dispatch against the newest row")
+end
+
+keys("Vjr")
+items = { "reordered" }
+komado.redraw()
+settle()
+assert(vim.deep_equal(visual, { "new one", "new two" }), "preserve the selection across scheduled updates")
+vim.keymap.set("n", "K", function()
+  pressed = true
+end, { buffer = panel.bufnr })
+items = {}
+komado.redraw()
+assert(not mapping("<CR>") and not mapping("x"), "remove obsolete row and segment dispatchers")
+assert(mapping("r") == run, "keep the panel command when its row disappears")
+keys("K")
+assert(pressed, "retiring a row leaves another plugin's replacement mapping intact")
+items = { "back" }
+komado.redraw()
+keys("<CR>")
+assert(selected == "back", "install the row dispatcher when the key comes back")
+komado.close()
+print("PASS: dynamic component listeners, hidden panels and mapping updates")

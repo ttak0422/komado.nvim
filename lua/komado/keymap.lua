@@ -163,100 +163,107 @@ local function gather_contexts(state, rows)
   return ctxs
 end
 
-local function build_normal_handler(state, rhs)
-  if type(rhs) == "string" then
-    return function()
-      local fn = state.commands[rhs]
-      if not fn then
-        vim.notify("komado: unknown command " .. rhs, vim.log.levels.WARN)
-        return
+local row_action = {}
+
+local function normal_handler(state, lhs, rhs)
+  if rhs == row_action then
+    if lhs == "<LeftMouse>" then
+      return function()
+        dispatch_select_at_mouse(state)
       end
-      fn(state, state:get_context())
     end
-  elseif type(rhs) == "function" then
     return function()
-      rhs(state, state:get_context())
+      dispatch_line_mapping(state, lhs, nil, cursor_col(state))
     end
+  end
+
+  return function()
+    local fn = type(rhs) == "string" and state.commands[rhs] or rhs
+    if type(fn) ~= "function" then
+      vim.notify("komado: unknown command " .. rhs, vim.log.levels.WARN)
+      return
+    end
+    fn(state, state:get_context())
   end
 end
 
-local function build_visual_handler(state, rhs)
-  -- Visual variant: only string commands with a `<name>_visual` companion are promoted to visual mode.
-  -- Function rhs values stay normal-only — users can always opt in by passing a string command name.
-  if type(rhs) ~= "string" then
-    return nil
-  end
-  local v_fn = state.commands[rhs .. "_visual"]
-  if type(v_fn) ~= "function" then
-    return nil
-  end
+local function visual_handler(state, fn)
   return function()
-    local rows = collect_visual_rows()
-    -- Leave visual mode before invoking the handler so the user's command can safely move the cursor / open windows without interference.
+    -- A redraw can reorder the list while the selection is being dismissed.
+    local contexts = gather_contexts(state, collect_visual_rows())
     vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Esc>", true, false, true), "n", false)
     vim.schedule(function()
-      v_fn(state, gather_contexts(state, rows))
+      fn(state, contexts)
     end)
   end
 end
 
-local function set_buffer_keymap(state, mode, lhs, rhs, suffix)
-  vim.keymap.set(mode, lhs, rhs, {
-    buffer = state.bufnr,
-    nowait = true,
-    silent = true,
-    desc = "komado " .. lhs .. (suffix or ""),
-  })
+local function reconcile(state, mode, wanted)
+  local installed = state._keymaps[mode]
+  for lhs, entry in pairs(installed) do
+    if not wanted[lhs] then
+      -- An integration may have rebound the same lhs after the panel opened.
+      vim.api.nvim_buf_call(state.bufnr, function()
+        local mapping = vim.fn.maparg(lhs, mode, false, true)
+        if mapping.buffer == 1 and mapping.callback == entry.callback then
+          vim.keymap.del(mode, lhs, { buffer = state.bufnr })
+        end
+      end)
+      installed[lhs] = nil
+    end
+  end
+  for lhs, rhs in pairs(wanted) do
+    if not installed[lhs] or installed[lhs].rhs ~= rhs then
+      local callback = mode == "x" and visual_handler(state, rhs) or normal_handler(state, lhs, rhs)
+      vim.keymap.set(mode, lhs, callback, {
+        buffer = state.bufnr,
+        nowait = true,
+        silent = true,
+        desc = "komado " .. lhs .. (mode == "x" and " (visual)" or ""),
+      })
+      installed[lhs] = { rhs = rhs, callback = callback }
+    end
+  end
 end
 
----Register sidebar-wide mappings and row-local mapping dispatchers on the state's bufnr.
----User setup mappings are registered last and may override row-local dispatch for the same lhs.
+---Row dispatchers look up the latest context when invoked, so refreshing a
+---row only needs a new mapping when the available keys themselves change.
 ---@param state table
 function M.attach(state)
-  local mappings = state.spec.mappings or {}
   local bufnr = state.bufnr
   if not bufnr or not vim.api.nvim_buf_is_valid(bufnr) then
     return
   end
+  if not state._keymaps or state._keymaps.bufnr ~= bufnr then
+    state._keymaps = { bufnr = bufnr, n = {}, x = {} }
+  end
 
-  local line_lhs = {}
+  local normal, visual = {}, {}
+  local function add_row_key(lhs)
+    normal[lhs] = row_action
+  end
+  local function collect(lhs)
+    each_lhs(lhs, add_row_key)
+  end
   for _, ctx in pairs(state.line_meta or {}) do
-    iter_mappings(ctx, function(lhs, _)
-      each_lhs(lhs, function(one)
-        line_lhs[one] = true
-      end)
-    end)
+    iter_mappings(ctx, collect)
     for _, seg in ipairs(ctx.segments or {}) do
-      iter_mappings(seg, function(lhs, _)
-        each_lhs(lhs, function(one)
-          line_lhs[one] = true
-        end)
-      end)
+      iter_mappings(seg, collect)
     end
   end
 
-  for lhs, _ in pairs(line_lhs) do
-    if lhs == "<LeftMouse>" then
-      set_buffer_keymap(state, "n", lhs, function()
-        dispatch_select_at_mouse(state)
-      end)
-    else
-      set_buffer_keymap(state, "n", lhs, function()
-        dispatch_line_mapping(state, lhs, nil, cursor_col(state))
-      end)
+  -- Panel commands override row actions. Only named commands with an
+  -- explicit visual companion are promoted to Visual mode.
+  for lhs, rhs in pairs(state.spec.mappings or {}) do
+    if type(rhs) == "string" or type(rhs) == "function" then
+      normal[lhs] = rhs
+    end
+    if type(rhs) == "string" and type(state.commands[rhs .. "_visual"]) == "function" then
+      visual[lhs] = state.commands[rhs .. "_visual"]
     end
   end
-
-  for lhs, rhs in pairs(mappings) do
-    local n_handler = build_normal_handler(state, rhs)
-    if n_handler then
-      set_buffer_keymap(state, "n", lhs, n_handler)
-    end
-    local v_handler = build_visual_handler(state, rhs)
-    if v_handler then
-      set_buffer_keymap(state, "x", lhs, v_handler, " (visual)")
-    end
-  end
+  reconcile(state, "n", normal)
+  reconcile(state, "x", visual)
 end
 
 return M

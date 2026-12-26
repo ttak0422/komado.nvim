@@ -164,8 +164,9 @@ Rows removed from a `mapped_list` stop receiving their update events.
   other splits. Sticky sidebars take the full height. Sticky top and bottom
   panels span the space between them. This relies on Neovim window events
   and available space. The default is `false`.
-- Add `mappings` to a `Line` for row actions. Mouse actions require an explicit
-  `<LeftMouse>` mapping and Neovim mouse support to be enabled.
+- Add `mappings` to a `Line` for row actions. A row mapping lasts as long as
+  at least one row uses its key. Panel mappings take precedence. Mouse actions
+  require an explicit `<LeftMouse>` mapping and Neovim mouse support.
 - Files opened in a panel (for example with `:edit`, Telescope, or LSP) move
   to the tab's last editing window after the opener finishes. If that window is
   unavailable, Komado uses another ordinary editing window or creates a split.
