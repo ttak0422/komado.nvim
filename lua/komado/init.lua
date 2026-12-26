@@ -224,6 +224,14 @@ local function ensure_lifecycle_autocmds(panels)
   on("WinResized", redraw_visible)
   on("ColorScheme", function()
     highlights.invalidate()
+    -- Cached segments contain the previous theme's resolved attributes.
+    for _, panel in ipairs(panels) do
+      if panel.open then
+        panel.root:broadcast(function(component)
+          component._sidebar_cache = nil
+        end)
+      end
+    end
     redraw_visible()
   end)
 

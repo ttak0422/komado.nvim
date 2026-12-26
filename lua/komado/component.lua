@@ -37,29 +37,6 @@ local LINE_BREAK = { _komado_break = true }
 local V_ALIGN = { _komado_v_align = true }
 local H_ALIGN = { _komado_h_align = true }
 
-local function is_sentinel(node)
-  return type(node) == "table"
-    and (node._komado_open or node._komado_close or node._komado_break or node._komado_v_align or node._komado_h_align)
-end
-
-local function is_segment(node)
-  return type(node) == "table" and node.text ~= nil
-end
-
-local function copy_tree(src, dst)
-  for _, node in ipairs(src) do
-    -- Recurse only into nested arrays (a child component's _tree).
-    -- Sentinels, segments, and primitive values are copied by reference.
-    if type(node) == "table" and not is_sentinel(node) and not is_segment(node) then
-      local sub = {}
-      copy_tree(node, sub)
-      dst[#dst + 1] = sub
-    else
-      dst[#dst + 1] = node
-    end
-  end
-end
-
 ---Shallow-copy table user-values so that downstream mutations do not leak back to the spec.
 ---Pass-through for nil / function / string (no shared mutation risk).
 local function copy_user_value(v)
@@ -89,11 +66,7 @@ end
 ---Merge a parent's resolved hl into the current component's hl.
 ---If parent has `force = true`, parent wins on key collisions; otherwise child wins (the default for hl inheritance).
 local function merge_hl(parent_hl, self_hl)
-  self_hl = self_hl and tbl_extend("force", {}, self_hl) or {}
-  if not parent_hl then
-    return self_hl
-  end
-  parent_hl = tbl_extend("force", {}, parent_hl)
+  parent_hl = parent_hl or {}
   return tbl_extend(parent_hl.force and "keep" or "force", parent_hl, self_hl)
 end
 
@@ -282,24 +255,23 @@ function Component:get_sidebar_attr(attr)
 end
 
 function Component:clear_tree()
-  local tree = rawget(self, "_tree")
-  if not tree then
-    return
-  end
-  for i = 1, #tree do
-    tree[i] = nil
+  -- A previous render may still own the old tree through a frozen ancestor.
+  self._tree = {}
+end
+
+function Component:invalidate_cache()
+  -- A cached ancestor would otherwise skip the updated child entirely.
+  -- Siblings retain their own frozen subtrees.
+  local node = self
+  while node and node ~= Component do
+    node._sidebar_cache = nil
+    node = getmetatable(node)
   end
 end
 
 ---@return boolean
 function Component:_eval()
-  if not self:local_("_tree") then
-    self._tree = {}
-  else
-    self:clear_tree()
-  end
-
-  local tree = self._tree
+  self:clear_tree()
 
   -- Register the autocmd-driven `update` BEFORE the condition gate.
   -- Otherwise a component that starts out hidden (condition=false) would never get its listener attached and could not re-emerge when its own event fires.
@@ -322,11 +294,12 @@ function Component:_eval()
 
     local cache = self:get_sidebar_attr("_sidebar_cache")
     if cache then
-      copy_tree(cache, tree)
+      self._tree = cache
       return true
     end
   end
 
+  local tree = self._tree
   if self.init then
     self:init()
   end
@@ -379,14 +352,11 @@ function Component:_eval()
     end
 
     for _, child in ipairs(picked or self) do
-      child._tree = {}
-      tbl_insert(tree, child._tree)
-      local ok = child:_eval()
-      if not ok then
-        table.remove(tree)
-      end
-      if ok and not self.fallthrough then
-        break
+      if child:_eval() then
+        tbl_insert(tree, child._tree)
+        if not self.fallthrough then
+          break
+        end
       end
     end
 
@@ -413,9 +383,7 @@ function Component:freeze_cache()
     return
   end
   for _, c in ipairs(self._sidebar._updatable) do
-    local frozen = {}
-    copy_tree(c._tree, frozen)
-    c:set_sidebar_attr("_sidebar_cache", frozen)
+    c:set_sidebar_attr("_sidebar_cache", c._tree)
   end
 end
 

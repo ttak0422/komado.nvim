@@ -27,7 +27,7 @@ function M.register_update_autocmd(component)
     pattern = pattern,
     desc = "Komado update autocmd for " .. vim.inspect(component.id),
     callback = function(args)
-      component._sidebar_cache = nil
+      component:invalidate_cache()
       if not panel.open or not window.is_open(panel._state) then
         return
       end

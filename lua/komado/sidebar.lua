@@ -54,8 +54,6 @@ function Sidebar:eval(state)
   local padding = state.spec.window.padding or 0
   local content_width = width and math.max(0, width - padding * 2) or nil
   state._content_width = content_width
-  -- Force a fresh root tree on every render so stale segments do not leak in when condition flips, while keeping _sidebar_cache (per state.id) intact.
-  rawset(self.root, "_tree", nil)
   self.root:_eval()
   self.root:freeze_cache()
   highlights.begin_render(state.id)

@@ -57,8 +57,10 @@ Komado installs no global mappings by default.
 
 `root` stacks components vertically. `Line` renders its children side by side.
 `provider` supplies a string or a function returning text, and `hl` sets its
-highlight. `update` lists the events that refresh a component. Providers run in
-the current tab's editing window, even while another panel has focus.
+highlight. `update` lists the events that refresh a component. A child's event
+refreshes its cached ancestors while independent siblings keep their cached
+content. A color scheme change refreshes all visible panels with the new colors.
+Providers run in the current tab's editing window, even while another panel has focus.
 
 ## Multiple panels
 

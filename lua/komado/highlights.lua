@@ -105,14 +105,13 @@ function M.ensure_hl_group(attrs)
 
   -- `force` is a komado-specific flag that controls hl inheritance in component._eval, not a real Neovim highlight attribute.
   -- Strip it before keying the cache and calling nvim_set_hl.
-  local plain = {}
-  for k, v in pairs(attrs) do
-    if k ~= "force" then
-      plain[k] = v
+  local plain = attrs
+  if attrs.force ~= nil then
+    plain = vim.tbl_extend("force", {}, attrs)
+    plain.force = nil
+    if next(plain) == nil then
+      return nil
     end
-  end
-  if next(plain) == nil then
-    return nil
   end
 
   local key = attrs_to_key(plain)

@@ -104,6 +104,67 @@ assert(#calls == 3 and calls[3] == "new", "the latest row receives its event")
 komado.close()
 settle()
 assert(listeners("KomadoTestHeading") == 0 and listeners("KomadoTestRow") == 0, "dispose removes every listener")
+
+-- Nested update boundaries share immutable results. An event must reach the
+-- affected child without re-evaluating a cached sibling on every redraw.
+local version, sibling, visible = 0, 0, true
+api.nvim_set_hl(0, "KomadoTestColor", { fg = 0x112233 })
+komado.setup({
+  root = {
+    update = { "User", pattern = "KomadoTestParent" },
+    Line({
+      condition = function()
+        return visible
+      end,
+      update = { "User", pattern = "KomadoTestChild" },
+      provider = function()
+        version = version + 1
+        return "version " .. version
+      end,
+      hl = "KomadoTestColor",
+    }),
+    Line({
+      update = { "User", pattern = "KomadoTestSibling" },
+      hl = { force = true, fg = 0x888888 },
+      {
+        hl = { fg = 0x0000ff },
+        provider = function()
+          sibling = sibling + 1
+          return "sibling " .. sibling
+        end,
+      },
+    }),
+  },
+})
+local nested = komado.open()
+local function expect(lines)
+  settle()
+  local text = api.nvim_buf_get_lines(nested.bufnr, 0, -1, false)
+  assert(vim.deep_equal(text, lines), "stale subtree: " .. vim.inspect(text))
+end
+local function color(i)
+  local marks = api.nvim_buf_get_extmarks(nested.bufnr, require("komado.render").namespace(), 0, -1, { details = true })
+  return api.nvim_get_hl(0, { name = marks[i][4].hl_group }).fg
+end
+komado.redraw()
+expect({ "version 1", "sibling 1" })
+assert(color(1) == 0x112233 and color(2) == 0x888888, "resolve named and forced inherited highlights")
+fire("KomadoTestChild")
+expect({ "version 2", "sibling 1" })
+visible = false
+fire("KomadoTestChild")
+expect({ "sibling 1" })
+visible = true
+fire("KomadoTestChild")
+expect({ "version 3", "sibling 1" })
+fire("KomadoTestParent")
+expect({ "version 3", "sibling 1" })
+api.nvim_set_hl(0, "KomadoTestColor", { fg = 0x445566 })
+api.nvim_exec_autocmds("ColorScheme", { modeline = false })
+expect({ "version 4", "sibling 2" })
+assert(color(1) == 0x445566 and color(2) == 0x888888, "refresh cached colors after a theme change")
+komado.close()
+
 -- Redraws can replace row contexts while keeping exactly the same keys.
 local selected, visual, pressed
 items = { "first", "second" }
