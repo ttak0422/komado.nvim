@@ -3,6 +3,10 @@ local highlights = require("komado.highlights")
 local render = require("komado.render")
 
 ---@class komado.Sidebar
+---@field spec table
+---@field open boolean  remains true while moving between tabs
+---@field cursors table<integer, integer[]>  last cursor in each tab
+---@field _augroup integer?  component update listeners for this panel
 ---@field root komado.Component
 ---@field _state_id string?  current rendering state id, used by Component:_sidebar_key
 ---@field _state table?      current state being rendered (winid/bufnr/...)
@@ -18,6 +22,8 @@ Sidebar.__index = Sidebar
 function Sidebar.new(spec)
   local self = setmetatable({}, Sidebar)
   self.spec = spec
+  self.open = false
+  self.cursors = {}
   self._updatable = {}
   self._on_update = nil
 

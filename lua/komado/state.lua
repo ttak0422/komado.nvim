@@ -1,86 +1,52 @@
-local M = {}
-
-local current_state -- the singleton sidebar state (shared across tabs)
-local current_spec -- the registered sidebar spec
-local cursor_memory = {} -- cursor_memory[tabid] = {row, col}
-local prior_win = {} -- prior_win[tabid] = winid (last non-sidebar focused window per tab)
-local open_flag = false -- "user wants the sidebar to be open"; drives TabEnter auto-reattach
+local api = vim.api
+local M = { panels = {} }
+local prior_win = {} -- All panels share the last editing window in each tab.
 
 local function get_context(self, row)
-  if not row and self.winid and vim.api.nvim_win_is_valid(self.winid) then
-    row = vim.api.nvim_win_get_cursor(self.winid)[1]
-  end
-  if not row then
-    return nil
+  if not row and self.winid and api.nvim_win_is_valid(self.winid) then
+    row = api.nvim_win_get_cursor(self.winid)[1]
   end
   return self.line_meta[row]
 end
 
----Register the sidebar specification.
----Subsequent calls to `get_or_create()` materialize the singleton state from this spec.
----@param spec table
-function M.register(spec)
-  current_spec = spec
+function M.reset(panels)
+  M.panels = panels
+  prior_win = {}
 end
 
-function M.spec()
-  return current_spec
-end
-
----Return (creating if needed) the singleton sidebar state.
----@return table state
-function M.get_or_create()
-  if not current_spec then
-    error("komado: sidebar not configured (call komado.setup first)")
-  end
-  if not current_state then
-    current_state = {
-      -- Static id; component caches now share a single bucket since the sidebar is no longer per-tab.
-      id = "global",
-      spec = current_spec,
-      bufnr = nil,
-      winid = nil,
+function M.get_or_create(panel)
+  if not panel._state then
+    panel._state = {
+      id = panel.spec.id,
+      spec = panel.spec,
       line_meta = {},
-      commands = vim.tbl_extend("keep", {}, current_spec.commands or {}),
+      commands = vim.tbl_extend("keep", {}, panel.spec.commands),
+      get_context = get_context,
     }
-    current_state.get_context = get_context
   end
-  return current_state
+  return panel._state
 end
 
----@return table?
-function M.get()
-  return current_state
+-- Check both identities. A file opener may already have replaced the buffer
+-- in an owned window, or another split may display a copy of a panel buffer.
+function M.is_panel_buffer(bufnr)
+  for _, panel in ipairs(M.panels) do
+    if panel._state and panel._state.bufnr == bufnr then
+      return true
+    end
+  end
+  return false
 end
 
-function M.dispose()
-  current_state = nil
+function M.is_panel(winid)
+  for _, panel in ipairs(M.panels) do
+    if panel._state and panel._state.winid == winid then
+      return true
+    end
+  end
+  return M.is_panel_buffer(api.nvim_win_get_buf(winid))
 end
 
----@param flag boolean
-function M.set_open(flag)
-  open_flag = flag and true or false
-end
-
----@return boolean
-function M.is_open()
-  return open_flag
-end
-
----Cursor position memory survives close/dispose and TabLeave so re-attaching restores the last viewed line per tab.
-function M.save_cursor(tabid, cursor)
-  cursor_memory[tabid] = cursor
-end
-
-function M.recall_cursor(tabid)
-  return cursor_memory[tabid]
-end
-
-function M.forget_cursor(tabid)
-  cursor_memory[tabid] = nil
-end
-
----Per-tab "user's home window" memo. Used by find_provider_win so each tab's redraw evaluates providers against its own non-sidebar window.
 function M.set_prior_win(tabid, winid)
   prior_win[tabid] = winid
 end
@@ -89,27 +55,50 @@ function M.get_prior_win(tabid)
   return prior_win[tabid]
 end
 
----Drop per-tab memo entries for tabids that are no longer in the given live set. Called from the TabClosed lifecycle hook.
----@param live table<integer, true>
-function M.gc_tabs(live)
-  for tabid in pairs(prior_win) do
-    if not live[tabid] then
-      prior_win[tabid] = nil
-    end
+local function is_editor(winid, tabid)
+  return winid
+    and api.nvim_win_is_valid(winid)
+    and api.nvim_win_get_tabpage(winid) == tabid
+    and not M.is_panel(winid)
+    and vim.fn.win_gettype(winid) == ""
+end
+
+function M.remember_editor()
+  local winid, tabid = api.nvim_get_current_win(), api.nvim_get_current_tabpage()
+  if is_editor(winid, tabid) then
+    prior_win[tabid] = winid
+    return winid
   end
-  for tabid in pairs(cursor_memory) do
-    if not live[tabid] then
-      cursor_memory[tabid] = nil
+end
+
+function M.provider_win()
+  local tabid = api.nvim_get_current_tabpage()
+  local current = M.remember_editor()
+  if current then
+    return current
+  end
+  if is_editor(prior_win[tabid], tabid) then
+    return prior_win[tabid]
+  end
+  for _, winid in ipairs(api.nvim_tabpage_list_wins(tabid)) do
+    if is_editor(winid, tabid) then
+      return winid
     end
   end
 end
 
-function M._reset()
-  current_state = nil
-  current_spec = nil
-  cursor_memory = {}
-  prior_win = {}
-  open_flag = false
+function M.gc_tabs()
+  local function prune(t)
+    for tabid in pairs(t) do
+      if not api.nvim_tabpage_is_valid(tabid) then
+        t[tabid] = nil
+      end
+    end
+  end
+  prune(prior_win)
+  for _, panel in ipairs(M.panels) do
+    prune(panel.cursors)
+  end
 end
 
 return M

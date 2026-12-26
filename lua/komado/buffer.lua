@@ -23,7 +23,8 @@ function M.get_or_create(state)
 
   apply_buf_options(bufnr)
 
-  pcall(vim.api.nvim_buf_set_name, bufnr, "komado://sidebar")
+  local name = state.id == "global" and "sidebar" or state.id
+  pcall(vim.api.nvim_buf_set_name, bufnr, "komado://" .. name)
 
   state.bufnr = bufnr
   return bufnr

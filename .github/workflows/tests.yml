@@ -31,6 +31,9 @@ jobs:
           path: .test-deps/plenary
       - run: nvim --headless -u NONE -i NONE -l tests/window_width.lua
       - run: nvim --headless -u NONE -i NONE -l tests/sticky.lua
+      - run: nvim --headless -u NONE -i NONE -l tests/panels.lua
+      - run: nvim --headless -u NONE -i NONE -l tests/panel_layout.lua
+      - run: nvim --headless -u NONE -i NONE -l tests/panel_routing.lua
       - run: nvim --headless -u NONE -i NONE -l tests/file_opening.lua
         env:
           TELESCOPE_RTP: ${{ github.workspace }}/.test-deps/telescope
