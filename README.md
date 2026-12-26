@@ -203,3 +203,11 @@ placement, safe split selection, tabs, terminal preservation, and background foc
 They use isolated Neovim instances without your configuration.
 
 Run `nix flake check` for the configured lint and format checks.
+
+To compare panel redraw costs, run the same benchmark script from each checkout
+in a fresh process. It measures `komado.redraw()` and `:redraw` together, after
+ten warm-up frames. Headless results exclude terminal display latency.
+
+```sh
+nvim --headless -u NONE -i NONE -l benchmarks/redraw.lua
+```
