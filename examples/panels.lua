@@ -3,7 +3,8 @@
 -- To list an existing agent terminal, run :let b:komado_agent = 'Review' in
 -- Terminal-Normal mode, then press r in the right panel.
 local komado = require("komado")
-local Line = require("komado.dsl").Line
+local dsl = require("komado.dsl")
+local Column, Row = dsl.Column, dsl.Row
 local mapped_list = require("komado.utils").mapped_list
 local api = vim.api
 
@@ -19,7 +20,7 @@ local mappings = {
 -- Each list supplies its own implementation of "open". The header's update
 -- events refresh the panel, and the uncached list also refreshes on r.
 local function row(text, hl)
-  return Line({ provider = text:gsub("[\r\n]", " "), hl = hl, mappings = { ["<CR>"] = "open" } })
+  return Row({ provider = text:gsub("[\r\n]", " "), hl = hl, mappings = { ["<CR>"] = "open" } })
 end
 
 local expanded = {}
@@ -67,12 +68,12 @@ komado.setup({
           end
         end,
       },
-      root = {
-        Line({ provider = "Files", hl = "Title", update = "DirChanged" }),
+      root = Column({
+        { provider = "Files", hl = "Title", update = "DirChanged" },
         mapped_list(files, function(item)
           return row(item.label, item.folder and "Directory" or nil)
         end),
-      },
+      }),
     },
     right = {
       window = { size = 20, sticky = true },
@@ -92,12 +93,12 @@ komado.setup({
           end
         end,
       },
-      root = {
-        Line({ provider = "Agent sessions", hl = "Title", update = { "TermOpen", "TermClose", "BufDelete" } }),
+      root = Column({
+        { provider = "Agent sessions", hl = "Title", update = { "TermOpen", "TermClose", "BufDelete" } },
         mapped_list(sessions, function(item)
           return row(item.label)
         end),
-      },
+      }),
     },
     bottom = {
       window = { size = 6, sticky = true },
@@ -113,28 +114,26 @@ komado.setup({
           end
         end,
       },
-      root = {
-        Line({ provider = "Quickfix", hl = "Title", update = "QuickFixCmdPost" }),
+      root = Column({
+        { provider = "Quickfix", hl = "Title", update = "QuickFixCmdPost" },
         mapped_list(function()
           return vim.fn.getqflist()
         end, function(item)
           local name = item.bufnr > 0 and vim.fn.bufname(item.bufnr) or ""
           return row(("%s:%d  %s"):format(name, item.lnum, item.text))
         end),
-      },
+      }),
     },
     top = {
       window = { size = 1, sticky = true },
       mappings = mappings,
-      root = {
-        Line({
-          update = { "BufEnter", "BufFilePost", "DirChanged" },
-          provider = function()
-            local path = vim.fn.expand("%:~:."):gsub("[\r\n]", " ")
-            return path ~= "" and path or "[No Name]"
-          end,
-        }),
-      },
+      root = Row({
+        update = { "BufEnter", "BufFilePost", "DirChanged" },
+        provider = function()
+          local path = vim.fn.expand("%:~:."):gsub("[\r\n]", " ")
+          return path ~= "" and path or "[No Name]"
+        end,
+      }),
     },
   },
 })

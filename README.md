@@ -6,6 +6,8 @@ Open any combination of panels and keep using the center for editing.
 
 [Try the four-panel example](examples/panels.lua) for a file tree on the left,
 agent sessions on the right, the current path above and quickfix entries below.
+The [collapse example](examples/collapse.lua) keeps tabs across the top and
+session counts in one column on the right.
 
 ## Installation
 
@@ -25,24 +27,24 @@ The original single-sidebar setup still works. Run this after loading the plugin
 
 ```lua
 local komado = require("komado")
-local Line = require("komado.dsl").Line
+local Column = require("komado.dsl").Column
 
 komado.setup({
-  window = { position = "left", size = 40, padding = 1 },
+  window = { position = "left", size = 40 },
   mappings = {
     q = function()
       komado.close()
     end,
   },
-  root = {
-    Line({ provider = "komado", hl = "Title" }),
-    Line({
+  root = Column {
+    { provider = "komado", hl = "Title" },
+    {
       update = { "BufEnter", "BufFilePost" },
       provider = function()
         local name = vim.fn.expand("%:t")
         return name ~= "" and name or "[No Name]"
       end,
-    }),
+    },
   },
 })
 
@@ -55,10 +57,41 @@ Press `<leader>k` to open and focus the sidebar, move with `j` / `k`, and press 
 to close it. Use normal window commands such as `<C-w>p` to return to editing.
 Komado installs no global mappings by default.
 
-`root` stacks components vertically. `Line` renders its children side by side.
 `provider` supplies a string or a function returning text, and `hl` sets its
 highlight. `update` lists the events that refresh a component. Providers run in
 the current tab's editing window, even while another panel has focus.
+
+## Rows and columns
+
+`Column` stacks its children vertically. `Row` joins them on one line without
+adding spaces. The panel edge only determines where the window goes. Reuse
+the same components in a one-column sidebar and a one-row strip above the editor.
+
+```lua
+local komado = require("komado")
+local dsl = require("komado.dsl")
+local Column, Row = dsl.Column, dsl.Row
+
+local Running = { provider = "●", hl = "DiagnosticInfo" }
+local Waiting = { provider = "◆", hl = "DiagnosticWarn" }
+local Done = { provider = "✓", hl = "DiagnosticOk" }
+
+komado.setup({
+  panels = {
+    right = { window = { size = 1 }, root = Column { Running, Waiting, Done } },
+    top = { window = { size = 1 }, root = Row { Running, Waiting, Done } },
+  },
+})
+komado.open()
+```
+
+Use `Column { Row { ... }, Row { ... } }` to compose several lines. A column
+can also contain other columns. Hidden children and empty lists take no space.
+Use `Row {}` for an intentional blank line. A row accepts inline components
+and other rows. Place multi-line columns outside the row.
+
+Existing `root = { Line { ... }, Line { ... } }` configurations still work.
+`Line` is an alias for `Row`.
 
 ## Multiple panels
 
@@ -68,13 +101,13 @@ map Enter to `open`. The focused panel decides which command to run.
 
 ```lua
 local komado = require("komado")
-local Line = require("komado.dsl").Line
+local Row = require("komado.dsl").Row
 
 komado.setup({
   panels = {
     left = {
       window = { size = 24, sticky = true },
-      root = { Line({ provider = "Open README.md" }) },
+      root = Row { provider = "Open README.md" },
       mappings = { ["<CR>"] = "open" },
       commands = {
         open = function()
@@ -84,7 +117,7 @@ komado.setup({
     },
     bottom = {
       window = { size = 5 },
-      root = { Line({ provider = "First quickfix entry" }) },
+      root = Row { provider = "First quickfix entry" },
       mappings = { ["<CR>"] = "open" },
       commands = {
         open = function()
@@ -124,6 +157,61 @@ under one edge and remove `window.position`. Add other edges as needed. Keep the
 original setup to switch back. Mixing the two forms raises an error and keeps
 the current layout intact.
 
+## Collapsing a panel
+
+Add a `collapsed` view to keep a small part of a panel visible. The expanded
+and collapsed views share commands and have their own content and mappings.
+This example opens a one-column label. Press Enter on any letter to expand
+the panel and `q` to collapse it again.
+
+```lua
+local komado = require("komado")
+local Column = require("komado.dsl").Column
+local vertical = require("komado.utils").vertical
+
+komado.setup({
+  panels = {
+    right = {
+      initial = "collapsed",
+      window = { size = 24, sticky = true },
+      commands = {
+        switch = function(state)
+          komado.toggle_collapse(state.id)
+        end,
+      },
+      mappings = { q = "switch" },
+      root = Column {
+        { provider = "  Agent sessions", hl = "Title" },
+        { provider = "    Layout review" },
+      },
+      collapsed = {
+        window = { size = 1 },
+        mappings = { ["<CR>"] = "switch" },
+        root = Column { vertical("Agent", { hl = "Title" }) },
+      },
+    },
+  },
+})
+
+komado.open("right", { focus = true })
+```
+
+- `initial` defaults to `"expanded"`. Set it to `"collapsed"` with a collapsed
+  view to start small each time the panel opens from hidden. Calling `open`
+  again on a visible panel preserves its current view.
+- `collapsed.window.size` defaults to 1 column on the sides or 1 row above
+  or below. The panel owns the edge and `sticky` setting. The collapsed view
+  has no padding. Use spaces in a provider or an empty `Row {}` for spacing.
+- `vertical(text, opts)` returns a component with one upright character per
+  line. Use single-cell characters for a one-column panel. A horizontal
+  panel can reuse a `Row` of tabs as its entire `collapsed.root`.
+- Omitting `collapsed` keeps the usual show/hide behavior. `collapse` then
+  closes the panel and releases its split. `close` always hides the panel.
+
+Run `nvim -u NONE --cmd "set rtp+=." -c "luafile examples/collapse.lua"`
+from the repository root. Press Enter or click a tab, the vertical label
+or a count to switch views. The example uses sample data.
+
 ## Lua API
 
 | Call | Effect |
@@ -131,6 +219,9 @@ the current layout intact.
 | `komado.open("right", { focus = true })` | Open or focus the right panel. Focus stays where it is by default. |
 | `komado.close("left")` | Close and delete the left panel buffer. Pass `{ keep_buffer = true }` as the second argument to reuse it. |
 | `komado.toggle("bottom")` | Show or hide the bottom panel. |
+| `komado.expand("right")` | Show the expanded view, even from hidden. |
+| `komado.collapse("top")` | Show the collapsed view if configured, otherwise hide the panel. |
+| `komado.toggle_collapse("right")` | Expand a hidden or collapsed panel, or collapse an expanded one. |
 | `komado.redraw("top")` | Render the top panel. Components with `update` reuse cached content until their event fires. |
 | `komado.get_state("left")` | Return the left panel state, or `nil` if it has no buffer. |
 
@@ -142,11 +233,18 @@ state for a single panel and a table keyed by edge for multiple panels.
 `open({ focus = true })` focuses the first configured edge in the order top,
 bottom, left, right.
 
-Each open panel follows you across tabs with the same buffer and a separate
-cursor per tab. The `KomadoWindowBeforeOpen`, `KomadoWindowAfterOpen`,
+With no edge, `toggle_collapse()` expands the whole layout unless every panel
+is already expanded. In that case it collapses each panel, hiding those with
+no collapsed view. The new operations also accept `{ focus = true }`.
+
+Switching views reuses the window and buffer. `get_state("right").collapsed`
+reports the current view while the panel is open. Only the visible view
+listens for updates. Returning to a view evaluates its providers again.
+Each open panel follows you across tabs, with a separate cursor per tab
+and view. The `KomadoWindowBeforeOpen`, `KomadoWindowAfterOpen`,
 `KomadoWindowBeforeClose`, `KomadoWindowAfterClose`, `KomadoRenderPre` and
-`KomadoRenderPost` User events include `args.data.position`. Tab switches skip
-the window open and close events.
+`KomadoRenderPost` User events include `args.data.position` and
+`args.data.collapsed`. Tab and view switches skip window open and close events.
 
 ## Layout and file opening
 
@@ -160,8 +258,9 @@ the window open and close events.
   other splits. Sticky sidebars take the full height. Sticky top and bottom
   panels span the space between them. This relies on Neovim window events
   and available space. The default is `false`.
-- Add `mappings` to a `Line` for row actions. Mouse actions require an explicit
-  `<LeftMouse>` mapping and Neovim mouse support to be enabled.
+- Add `mappings` to a `Row` or an individual component for actions. With
+  Neovim mouse support enabled, map `<LeftRelease>` to let the press move
+  focus before the action runs, or `<LeftMouse>` to act on press.
 - Files opened in a panel (for example with `:edit`, Telescope, or LSP) move
   to the tab's last editing window after the opener finishes. If that window is
   unavailable, Komado uses another ordinary editing window or creates a split.
@@ -181,6 +280,8 @@ Run the regression tests with your local Neovim installation.
 ```sh
 nvim --headless -u NONE -i NONE -l tests/window_width.lua
 nvim --headless -u NONE -i NONE -l tests/sticky.lua
+nvim --headless -u NONE -i NONE -l tests/composition.lua
+nvim --headless -u NONE -i NONE -l tests/collapse.lua
 nvim --headless -u NONE -i NONE -l tests/file_opening.lua
 nvim --headless -u NONE -i NONE -l tests/panels.lua
 nvim --headless -u NONE -i NONE -l tests/panel_layout.lua

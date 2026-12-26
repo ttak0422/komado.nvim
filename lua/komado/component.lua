@@ -18,8 +18,7 @@ local default_restrict = {
   vertical_align = true,
   horizontal_align = true,
   horizontal_center = true,
-  -- Component variant tag set via DSL (currently only "line" from dsl.Line).
-  -- Used by _eval to bracket children with LINE_OPEN/LINE_CLOSE sentinels.
+  -- Layout belongs to the instance, even when siblings share a spec.
   _kind = true,
   -- Per-sidebar-instance frozen subtree cache used when `update` is set, keyed by state.id via _sidebar_key.
   -- Cleared by the update autocmd.
@@ -97,35 +96,30 @@ local function merge_hl(parent_hl, self_hl)
   return tbl_extend(parent_hl.force and "keep" or "force", parent_hl, self_hl)
 end
 
-local function push_provider(tree, value, hl_attrs, comp_id, self_ref, ctx, mappings)
-  if value == nil or value == "" then
+local function append_text(self, text)
+  if text ~= nil and text ~= "" then
+    tbl_insert(self._tree, {
+      text = tostring(text),
+      hl = self.merged_hl,
+      comp = self.id,
+      self_ref = self,
+      ctx = rawget(self, "_ctx") or self:nonlocal("_ctx"),
+      mappings = self.mappings,
+    })
+  end
+end
+
+local function push_provider(self, value, line)
+  if type(value) ~= "table" then
+    append_text(self, value)
     return
   end
-  if type(value) == "table" then
-    for i, s in ipairs(value) do
-      if i > 1 then
-        tbl_insert(tree, LINE_BREAK)
-      end
-      if s ~= nil and s ~= "" then
-        tbl_insert(tree, {
-          text = tostring(s),
-          hl = hl_attrs,
-          comp = comp_id,
-          self_ref = self_ref,
-          ctx = ctx,
-          mappings = mappings,
-        })
-      end
+  for i, text in ipairs(value) do
+    if i > 1 then
+      -- Keep the same owner and actions on subsequent lines of a provider.
+      tbl_insert(self._tree, line or LINE_BREAK)
     end
-  else
-    tbl_insert(tree, {
-      text = tostring(value),
-      hl = hl_attrs,
-      comp = comp_id,
-      self_ref = self_ref,
-      ctx = ctx,
-      mappings = mappings,
-    })
+    append_text(self, text)
   end
 end
 
@@ -146,7 +140,8 @@ end
 ---@field horizontal_align? boolean  horizontal alignment marker resolved within the current line
 ---@field horizontal_center? boolean  center the rendered Line content within the sidebar width
 ---@field restrict? table<string, true>
----@field _kind? "line"  component variant tag (see default_restrict)
+---@field _kind? "line"|"column"|"item"  An item is an untagged child of a Column.
+---@field _in_row? boolean
 ---@field _sidebar_cache? table<string, table>  per state.id frozen subtree cache
 ---@field _au_id? integer  autocmd id from nvim_create_autocmd
 local Component = {}
@@ -181,6 +176,17 @@ function Component:new(child, index)
   new.horizontal_center = child.horizontal_center
   new.restrict = child.restrict and tbl_extend("keep", child.restrict, {}) or nil
   new._kind = child._kind
+  if self._in_row then
+    if new._kind == "column" then
+      error("komado: a Row holds inline components. Put multiple rows inside a Column")
+    end
+    -- Nested rows contribute segments to their outer row.
+    new._kind = nil
+  elseif self._kind == "column" and not new._kind then
+    -- Keep the child's own context and mappings, without a wrapper component.
+    new._kind = "item"
+  end
+  new._in_row = self._in_row or new._kind == "line"
 
   if child.static then
     for k, v in pairs(copy_static(child.static, {})) do
@@ -344,29 +350,24 @@ function Component:_eval()
   elseif self.horizontal_align then
     tbl_insert(tree, H_ALIGN)
   else
-    if self._kind == "line" then
-      tbl_insert(tree, {
+    local line
+    if self._kind == "line" or self._kind == "item" then
+      line = {
         _komado_open = true,
+        implicit = self._kind == "item",
         comp = self.id,
         self_ref = self,
         ctx = rawget(self, "_ctx"),
         mappings = self.mappings,
         horizontal_center = self.horizontal_center,
-      })
+      }
+      tbl_insert(tree, line)
     end
 
     local provider = self.provider
     if provider then
       local v = type(provider) == "function" and provider(self) or provider
-      push_provider(
-        tree,
-        v,
-        self.merged_hl,
-        self.id,
-        self,
-        rawget(self, "_ctx") or self:nonlocal("_ctx"),
-        self.mappings
-      )
+      push_provider(self, v, line)
     end
 
     local pick_child = self.pick_child
@@ -390,8 +391,8 @@ function Component:_eval()
       end
     end
 
-    if self._kind == "line" then
-      tbl_insert(tree, LINE_CLOSE)
+    if line then
+      tbl_insert(tree, line.implicit and LINE_BREAK or LINE_CLOSE)
     end
   end
 

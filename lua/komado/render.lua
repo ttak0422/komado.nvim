@@ -94,6 +94,12 @@ local function flush(buf)
   if not cur then
     return
   end
+  -- A Column child may only contain other rows (e.g. a mapped list).
+  -- Only an explicit empty Row should reserve a blank line.
+  if cur.implicit and #cur.segs == 0 then
+    buf.current = nil
+    return
+  end
   resolve_horizontal_aligns(buf, cur)
   resolve_horizontal_center(buf, cur)
   insert_spaces(cur, 0, buf.padding_left)
@@ -211,6 +217,7 @@ local function traverse(tree, buf)
         end
         buf.current = new_line(node.comp, node.self_ref, node.ctx, node.mappings)
         buf.current.horizontal_center = node.horizontal_center
+        buf.current.implicit = node.implicit
       elseif node._komado_close then
         ensure_current(buf)
         flush(buf)

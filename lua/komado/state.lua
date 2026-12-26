@@ -19,12 +19,28 @@ function M.get_or_create(panel)
     panel._state = {
       id = panel.spec.id,
       spec = panel.spec,
+      collapsed = false,
       line_meta = {},
       commands = vim.tbl_extend("keep", {}, panel.spec.commands),
       get_context = get_context,
     }
   end
   return panel._state
+end
+
+function M.save_cursor(panel)
+  local st = panel._state
+  local tab = api.nvim_win_get_tabpage(st.winid)
+  panel.cursors[tab] = panel.cursors[tab] or {}
+  panel.cursors[tab][st.collapsed] = api.nvim_win_get_cursor(st.winid)
+end
+
+function M.restore_cursor(panel)
+  local st = panel._state
+  local cursors = panel.cursors[api.nvim_win_get_tabpage(st.winid)]
+  local cursor = cursors and cursors[st.collapsed] or { 1, 0 }
+  local row = math.min(cursor[1], api.nvim_buf_line_count(st.bufnr))
+  api.nvim_win_set_cursor(st.winid, { row, cursor[2] })
 end
 
 -- Check both identities. A file opener may already have replaced the buffer

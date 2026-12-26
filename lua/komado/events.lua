@@ -44,7 +44,7 @@ function M.clear(panel)
     vim.api.nvim_del_augroup_by_id(panel._augroup)
     panel._augroup = nil
   end
-  panel.root:broadcast(function(component)
+  panel:active_root():broadcast(function(component)
     component._au_id = nil
     component._sidebar_cache = nil
   end)
