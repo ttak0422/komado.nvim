@@ -3,7 +3,7 @@ local M = {}
 local hl_mod = require("komado.highlights")
 
 local NS = vim.api.nvim_create_namespace("komado")
-local snapshots = {} -- bufnr -> { lines = string[], extmarks = table[] }
+local snapshots = {} -- bufnr -> { lines, marks by zero-based row, changedtick }
 
 local function new_buffer(opts)
   opts = opts or {}
@@ -69,7 +69,7 @@ local function distribute_fill(positions, total, place)
 end
 
 local function resolve_horizontal_aligns(buf, cur)
-  if not buf.width or buf.width <= 0 then
+  if #cur.horizontal_aligns == 0 or not buf.width or buf.width <= 0 then
     return
   end
   local blanks = buf.width - vim.fn.strdisplaywidth(cur.text)
@@ -107,26 +107,16 @@ local function flush(buf)
         end_col = seg.end_col,
         hl = seg.hl,
       }
+      seg.hl = nil
     end
   end
   if cur.comp_id then
-    local segments = {}
-    for _, seg in ipairs(cur.segs) do
-      segments[#segments + 1] = {
-        col = seg.col,
-        end_col = seg.end_col,
-        comp_id = seg.comp_id,
-        self_ref = seg.self_ref,
-        ctx = seg.ctx,
-        mappings = seg.mappings,
-      }
-    end
     buf.line_meta[row + 1] = {
       comp_id = cur.comp_id,
       self_ref = cur.self_ref,
       ctx = cur.ctx,
       mappings = cur.mappings,
-      segments = segments,
+      segments = cur.segs,
     }
   end
   buf.current = nil
@@ -251,94 +241,38 @@ function M.collect(root, opts)
   return buf.lines, buf.extmarks, buf.line_meta
 end
 
-local function set_extmark(bufnr, m)
-  pcall(vim.api.nvim_buf_set_extmark, bufnr, NS, m.row, m.col, {
-    end_col = m.end_col,
-    hl_group = m.hl,
-  })
-end
-
-local function set_extmarks_in_range(bufnr, extmarks, start_row, end_row)
-  if start_row >= end_row then
-    return
-  end
-  for _, m in ipairs(extmarks) do
-    if m.row >= start_row and m.row < end_row then
-      set_extmark(bufnr, m)
-    end
-  end
-end
-
-local function extmark_row_keys(extmarks)
+-- Keep the last render indexed by row. Comparing and applying highlights
+-- should visit each mark a bounded number of times even if every row changes.
+local function by_row(extmarks)
   local rows = {}
-  for _, m in ipairs(extmarks) do
-    local key = table.concat({ m.col, m.end_col, m.hl }, "\31")
-    rows[m.row] = rows[m.row] and (rows[m.row] .. "\30" .. key) or key
+  for _, mark in ipairs(extmarks) do
+    local row = rows[mark.row]
+    if not row then
+      row = {}
+      rows[mark.row] = row
+    end
+    row[#row + 1] = mark
   end
   return rows
 end
 
-local function changed_extmark_rows(prev_extmarks, extmarks, line_count, old_start, old_end, new_end)
-  local old_rows = extmark_row_keys(prev_extmarks)
-  local new_rows = extmark_row_keys(extmarks)
-  local delta = new_end - old_end
-  local rows = {}
-
-  for new_row = 0, line_count - 1 do
-    if not (new_row >= old_start and new_row < new_end) then
-      local old_row = new_row
-      if new_row >= new_end then
-        old_row = new_row - delta
-      end
-      if old_rows[old_row] ~= new_rows[new_row] then
-        rows[#rows + 1] = new_row
-      end
+local function same_marks(previous, current)
+  if previous == current then
+    return true
+  end
+  if not previous or not current or #previous ~= #current then
+    return false
+  end
+  for i, mark in ipairs(current) do
+    local old = previous[i]
+    if old.col ~= mark.col or old.end_col ~= mark.end_col or old.hl ~= mark.hl then
+      return false
     end
   end
-
-  return rows
+  return true
 end
 
-local function full_flush(bufnr, lines, extmarks)
-  vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
-  vim.api.nvim_buf_clear_namespace(bufnr, NS, 0, -1)
-  for _, m in ipairs(extmarks) do
-    set_extmark(bufnr, m)
-  end
-end
-
----Apply a render result to the given bufnr.
----After the initial full render, only changed line ranges and highlight rows are updated.
----Caller is responsible for ensuring the buffer is valid.
----@param bufnr integer
----@param lines string[]
----@param extmarks table[]
-function M.flush(bufnr, lines, extmarks)
-  if not vim.api.nvim_buf_is_valid(bufnr) then
-    snapshots[bufnr] = nil
-    return
-  end
-
-  local prev = snapshots[bufnr]
-  if not prev then
-    vim.api.nvim_create_autocmd("BufWipeout", {
-      buffer = bufnr,
-      once = true,
-      callback = function()
-        snapshots[bufnr] = nil
-      end,
-    })
-  end
-  if not prev or vim.api.nvim_buf_line_count(bufnr) ~= #prev.lines then
-    local prev_modifiable = vim.bo[bufnr].modifiable
-    vim.bo[bufnr].modifiable = true
-    full_flush(bufnr, lines, extmarks)
-    vim.bo[bufnr].modifiable = prev_modifiable
-    snapshots[bufnr] = { lines = lines, extmarks = extmarks }
-    return
-  end
-
-  local old_lines = prev.lines
+local function changed_range(old_lines, lines)
   local old_len = #old_lines
   local new_len = #lines
   local prefix = 0
@@ -355,42 +289,86 @@ function M.flush(bufnr, lines, extmarks)
     suffix = suffix + 1
   end
 
-  local old_start = prefix
-  local old_end = old_len - suffix
-  local new_end = new_len - suffix
-  local line_changed = old_start ~= old_end or old_start ~= new_end
-  local extra_rows = changed_extmark_rows(prev.extmarks, extmarks, #lines, old_start, old_end, new_end)
+  return prefix, old_len - suffix, new_len - suffix
+end
 
-  if not line_changed and #extra_rows == 0 then
-    snapshots[bufnr] = { lines = lines, extmarks = extmarks }
-    return
-  end
-
-  if line_changed and old_start < old_end then
-    vim.api.nvim_buf_clear_namespace(bufnr, NS, old_start, old_end)
-  end
-
-  if line_changed then
-    local replacement = {}
-    for i = old_start + 1, new_end do
+local function replace_lines(bufnr, lines, first, old_end, new_end)
+  local replacement = lines
+  if first > 0 or new_end < #lines then
+    replacement = {}
+    for i = first + 1, new_end do
       replacement[#replacement + 1] = lines[i]
     end
-    local prev_modifiable = vim.bo[bufnr].modifiable
-    vim.bo[bufnr].modifiable = true
-    vim.api.nvim_buf_set_lines(bufnr, old_start, old_end, false, replacement)
-    vim.bo[bufnr].modifiable = prev_modifiable
+  end
+  local bo = vim.bo[bufnr]
+  local modifiable = bo.modifiable
+  bo.modifiable = true
+  local ok, err = pcall(vim.api.nvim_buf_set_lines, bufnr, first, old_end, false, replacement)
+  bo.modifiable = modifiable
+  if not ok then
+    error(err, 0)
+  end
+end
+
+---After the initial render, only rewrite changed lines and highlight rows.
+---@param bufnr integer
+---@param lines string[]
+---@param extmarks table[]
+function M.flush(bufnr, lines, extmarks)
+  if not vim.api.nvim_buf_is_loaded(bufnr) then
+    return
+  end
+  -- Neovim keeps a single blank line even when all components are hidden.
+  if #lines == 0 then
+    lines = { "" }
   end
 
-  if line_changed then
-    set_extmarks_in_range(bufnr, extmarks, old_start, new_end)
+  local prev = snapshots[bufnr]
+  local first, old_end, new_end = 0, -1, #lines
+  if not prev then
+    prev = {}
+    snapshots[bufnr] = prev
+    vim.api.nvim_create_autocmd("BufWipeout", {
+      buffer = bufnr,
+      once = true,
+      callback = function()
+        snapshots[bufnr] = nil
+      end,
+    })
+  elseif prev.tick == vim.api.nvim_buf_get_changedtick(bufnr) then
+    first, old_end, new_end = changed_range(prev.lines, lines)
   end
 
-  for _, row in ipairs(extra_rows) do
-    vim.api.nvim_buf_clear_namespace(bufnr, NS, row, row + 1)
-    set_extmarks_in_range(bufnr, extmarks, row, row + 1)
+  -- A failed write or an external edit invalidates the entire snapshot.
+  prev.tick = nil
+  if first ~= old_end then
+    vim.api.nvim_buf_clear_namespace(bufnr, NS, first, old_end)
+  end
+  if first ~= old_end or first ~= new_end then
+    replace_lines(bufnr, lines, first, old_end, new_end)
   end
 
-  snapshots[bufnr] = { lines = lines, extmarks = extmarks }
+  local rows = by_row(extmarks)
+  for row = 0, #lines - 1 do
+    local changed = row >= first and row < new_end
+    if not changed then
+      -- Neovim moved the unchanged suffix along with its extmarks.
+      local old_row = row < first and row or row + old_end - new_end
+      if not same_marks(prev.rows[old_row], rows[row]) then
+        vim.api.nvim_buf_clear_namespace(bufnr, NS, row, row + 1)
+        changed = true
+      end
+    end
+    if changed and rows[row] then
+      for _, mark in ipairs(rows[row]) do
+        vim.api.nvim_buf_set_extmark(bufnr, NS, row, mark.col, {
+          end_col = mark.end_col,
+          hl_group = mark.hl,
+        })
+      end
+    end
+  end
+  prev.lines, prev.rows, prev.tick = lines, rows, vim.api.nvim_buf_get_changedtick(bufnr)
 end
 
 function M.namespace()

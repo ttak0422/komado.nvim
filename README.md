@@ -188,6 +188,7 @@ nvim --headless -u NONE -i NONE -l tests/sticky.lua
 nvim --headless -u NONE -i NONE -l tests/file_opening.lua
 nvim --headless -u NONE -i NONE -l tests/panels.lua
 nvim --headless -u NONE -i NONE -l tests/updates.lua
+nvim --headless -u NONE -i NONE -l tests/render.lua
 nvim --headless -u NONE -i NONE -l tests/panel_layout.lua
 nvim --headless -u NONE -i NONE -l tests/panel_routing.lua
 ```
