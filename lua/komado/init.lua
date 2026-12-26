@@ -22,6 +22,9 @@ local function redraw(panel)
     return
   end
   st.redraw_pending = nil
+  if not window.is_open(st) then
+    return
+  end
   fire(panel, "KomadoRenderPre", { bufnr = st.bufnr })
 
   -- Evaluate providers in the editing window even when a different panel has focus.
@@ -187,6 +190,7 @@ local function ensure_lifecycle_autocmds(panels)
           if panel._state == st and st.winid == winid and not window.is_open(st) then
             panel.open = false
             st.winid = nil
+            events.clear(panel)
           end
         end)
         return
@@ -321,7 +325,9 @@ function M.close(position, opts)
     if st then
       detach(panel, false)
       panel.open = false
-      if not options.keep_buffer then
+      if options.keep_buffer then
+        events.clear(panel)
+      else
         dispose(panel)
       end
       fire(panel, "KomadoWindowAfterClose", {})

@@ -1,3 +1,4 @@
+local window = require("komado.window")
 local M = {}
 
 ---Register an autocmd that invalidates the per-sidebar cache for `component` and schedules a redraw on the owning sidebar.
@@ -27,7 +28,7 @@ function M.register_update_autocmd(component)
     desc = "Komado update autocmd for " .. vim.inspect(component.id),
     callback = function(args)
       component._sidebar_cache = nil
-      if not panel.open then
+      if not panel.open or not window.is_open(panel._state) then
         return
       end
       if callback then
@@ -37,6 +38,20 @@ function M.register_update_autocmd(component)
     end,
   })
   component._au_id = id
+end
+
+-- Rebuilding a mapped list retires whole subtrees, including their listeners.
+-- Keep the owning panel's group, since other components still use it.
+function M.release(component)
+  local panel = component._sidebar
+  if panel and panel._augroup then
+    component:broadcast(function(child)
+      if child._au_id then
+        vim.api.nvim_del_autocmd(child._au_id)
+        child._au_id = nil
+      end
+    end)
+  end
 end
 
 function M.clear(panel)

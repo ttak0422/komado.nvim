@@ -131,7 +131,7 @@ the current layout intact.
 | `komado.open("right", { focus = true })` | Open or focus the right panel. Focus stays where it is by default. |
 | `komado.close("left")` | Close and delete the left panel buffer. Pass `{ keep_buffer = true }` as the second argument to reuse it. |
 | `komado.toggle("bottom")` | Show or hide the bottom panel. |
-| `komado.redraw("top")` | Render the top panel. Components with `update` reuse cached content until their event fires. |
+| `komado.redraw("top")` | Refresh the visible top panel. Components with `update` reuse cached content until their event fires. |
 | `komado.get_state("left")` | Return the left panel state, or `nil` if it has no buffer. |
 
 You can also pass the edge in an options table, as in
@@ -147,6 +147,10 @@ cursor per tab. The `KomadoWindowBeforeOpen`, `KomadoWindowAfterOpen`,
 `KomadoWindowBeforeClose`, `KomadoWindowAfterClose`, `KomadoRenderPre` and
 `KomadoRenderPost` User events include `args.data.position`. Tab switches skip
 the window open and close events.
+
+Closing a panel with `keep_buffer = true` or Neovim's `:close` stops its
+component updates. Reopening refreshes the contents and restores listeners.
+Rows removed from a `mapped_list` stop receiving their update events.
 
 ## Layout and file opening
 
@@ -183,6 +187,7 @@ nvim --headless -u NONE -i NONE -l tests/window_width.lua
 nvim --headless -u NONE -i NONE -l tests/sticky.lua
 nvim --headless -u NONE -i NONE -l tests/file_opening.lua
 nvim --headless -u NONE -i NONE -l tests/panels.lua
+nvim --headless -u NONE -i NONE -l tests/updates.lua
 nvim --headless -u NONE -i NONE -l tests/panel_layout.lua
 nvim --headless -u NONE -i NONE -l tests/panel_routing.lua
 ```
