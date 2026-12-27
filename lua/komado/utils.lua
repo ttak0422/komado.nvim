@@ -1,5 +1,6 @@
 local hl_mod = require("komado.highlights")
 local dsl = require("komado.dsl")
+local events = require("komado.events")
 
 local M = {}
 
@@ -156,6 +157,7 @@ function M.mapped_list(get_items, render_item)
   return {
     init = function(self)
       local items = get_items(self) or {}
+      local children = {}
       for i, item in ipairs(items) do
         local spec = render_item(item, i, self)
         spec = vim.deepcopy(spec)
@@ -166,10 +168,15 @@ function M.mapped_list(get_items, render_item)
             user_init(child)
           end
         end
-        self[i] = self:new(spec, i)
+        children[i] = self:new(spec, i)
       end
-      for i = #items + 1, #self do
-        self[i] = nil
+      -- Keep the old listeners if a row factory fails before the list is ready.
+      local previous = #self
+      for i = 1, math.max(#children, previous) do
+        if i <= previous then
+          events.release(self[i])
+        end
+        self[i] = children[i]
       end
     end,
   }

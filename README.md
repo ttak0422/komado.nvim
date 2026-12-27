@@ -16,7 +16,7 @@ to [lazy.nvim](https://github.com/folke/lazy.nvim):
 { "ttak0422/komado.nvim" }
 ```
 
-Use Neovim 0.11.4 or newer. CI tests 0.11.4, 0.12.5 and 0.12.6. No other
+Use Neovim 0.11.4 or newer. CI tests 0.11.4, 0.12.5, 0.12.6 and 0.13.0. No other
 plugins are required.
 
 ## One panel
@@ -57,8 +57,10 @@ Komado installs no global mappings by default.
 
 `root` stacks components vertically. `Line` renders its children side by side.
 `provider` supplies a string or a function returning text, and `hl` sets its
-highlight. `update` lists the events that refresh a component. Providers run in
-the current tab's editing window, even while another panel has focus.
+highlight. `update` lists the events that refresh a component. A child's event
+refreshes its cached ancestors while independent siblings keep their cached
+content. A color scheme change refreshes all visible panels with the new colors.
+Providers run in the current tab's editing window, even while another panel has focus.
 
 ## Multiple panels
 
@@ -131,7 +133,7 @@ the current layout intact.
 | `komado.open("right", { focus = true })` | Open or focus the right panel. Focus stays where it is by default. |
 | `komado.close("left")` | Close and delete the left panel buffer. Pass `{ keep_buffer = true }` as the second argument to reuse it. |
 | `komado.toggle("bottom")` | Show or hide the bottom panel. |
-| `komado.redraw("top")` | Render the top panel. Components with `update` reuse cached content until their event fires. |
+| `komado.redraw("top")` | Refresh the visible top panel. Components with `update` reuse cached content until their event fires. |
 | `komado.get_state("left")` | Return the left panel state, or `nil` if it has no buffer. |
 
 You can also pass the edge in an options table, as in
@@ -148,6 +150,10 @@ cursor per tab. The `KomadoWindowBeforeOpen`, `KomadoWindowAfterOpen`,
 `KomadoRenderPost` User events include `args.data.position`. Tab switches skip
 the window open and close events.
 
+Closing a panel with `keep_buffer = true` or Neovim's `:close` stops its
+component updates. Reopening refreshes the contents and restores listeners.
+Rows removed from a `mapped_list` stop receiving their update events.
+
 ## Layout and file opening
 
 - A number in `window.size` counts columns on the left and right, rows at the
@@ -160,8 +166,9 @@ the window open and close events.
   other splits. Sticky sidebars take the full height. Sticky top and bottom
   panels span the space between them. This relies on Neovim window events
   and available space. The default is `false`.
-- Add `mappings` to a `Line` for row actions. Mouse actions require an explicit
-  `<LeftMouse>` mapping and Neovim mouse support to be enabled.
+- Add `mappings` to a `Line` for row actions. A row mapping lasts as long as
+  at least one row uses its key. Panel mappings take precedence. Mouse actions
+  require an explicit `<LeftMouse>` mapping and Neovim mouse support.
 - Files opened in a panel (for example with `:edit`, Telescope, or LSP) move
   to the tab's last editing window after the opener finishes. If that window is
   unavailable, Komado uses another ordinary editing window or creates a split.
@@ -183,6 +190,8 @@ nvim --headless -u NONE -i NONE -l tests/window_width.lua
 nvim --headless -u NONE -i NONE -l tests/sticky.lua
 nvim --headless -u NONE -i NONE -l tests/file_opening.lua
 nvim --headless -u NONE -i NONE -l tests/panels.lua
+nvim --headless -u NONE -i NONE -l tests/updates.lua
+nvim --headless -u NONE -i NONE -l tests/render.lua
 nvim --headless -u NONE -i NONE -l tests/panel_layout.lua
 nvim --headless -u NONE -i NONE -l tests/panel_routing.lua
 ```
@@ -194,3 +203,11 @@ placement, safe split selection, tabs, terminal preservation, and background foc
 They use isolated Neovim instances without your configuration.
 
 Run `nix flake check` for the configured lint and format checks.
+
+To compare panel redraw costs, run the same benchmark script from each checkout
+in a fresh process. It measures `komado.redraw()` and `:redraw` together, after
+ten warm-up frames. Headless results exclude terminal display latency.
+
+```sh
+nvim --headless -u NONE -i NONE -l benchmarks/redraw.lua
+```
